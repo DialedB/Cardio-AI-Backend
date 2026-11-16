@@ -124,25 +124,24 @@ embeddings, and full-text retrieval. It runs separately from the FastAPI backend
 
 ### Ingestion behavior
 
-The ingestion script reads top-level PDF files from `ai/docs/` in filename
-order. PDFs and the `docs/` directory are ignored by Git, so add source PDFs
-locally.
+The ingestion script reads PDFs from the configured MinIO bucket using MinIO's
+S3-compatible API. It sorts object keys before processing. The object key is the
+stable source identifier used in chunk metadata and IDs.
 
 Each loaded PDF page is split into chunks. The default chunk size is 1,000
 characters with 100 characters of overlap. These values can be changed with
 `RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`.
 
-Chunk IDs are based on the collection name, the PDF path relative to `ai/docs/`,
-and a SHA-256 hash of the chunk text. They do not depend on chunk position.
+Chunk IDs are based on the collection name, the MinIO object key, and a SHA-256
+hash of the chunk text. They do not depend on chunk position.
 Unchanged IDs already in the collection are skipped. Repeated identical chunks
 within one source are collapsed; identical text in different source files
 remains stored as separate chunks, though its embedding is reused within an
 ingestion run.
 
-By default, ingestion deletes rows in the collection that are not present in the
-current PDF input. Treat the configured collection as belonging to this corpus
-when using the default behavior. Pass `--no-prune` to retain rows absent from
-the current input.
+By default, ingestion preserves stored rows that are absent from the current
+bucket. Pass `--prune` only when the bucket is the complete corpus and stale rows
+should be deleted.
 
 Ingestion now embeds batches asynchronously, with up to four concurrent batches
 by default. Set `EMBEDDING_CONCURRENCY` to change this limit. Neon writes remain
@@ -150,16 +149,43 @@ bounded and are applied after each concurrent embedding group. The reported
 embedding wall time measures elapsed time across those groups; combined worker
 time is the sum of their individual embedding durations.
 
-`--dry-run` reports the current, new, unchanged, and stale chunk counts and
+`--dry-run` reports the bucket's new, unchanged, and stale chunk counts and
 estimates embedding tokens without requesting embeddings or writing data. It
-still connects to Neon to look up existing chunk IDs. If `tiktoken` is not
-available, the token estimate is approximate.
+still connects to MinIO and Neon to list sources and look up existing chunk IDs.
+If `tiktoken` is not available, the token estimate is approximate.
+
+### MinIO source storage
+
+Configure the MinIO endpoint, bucket, and credentials in the process environment
+or repository-root `.env.local` for the AI CLI. Compose reads its values from
+root `.env`; both files should use matching MinIO credentials when overriding
+the local defaults. The endpoint may include its scheme; otherwise `MINIO_SECURE`
+selects HTTP or HTTPS.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `MINIO_ENDPOINT` | `localhost:9000` | MinIO S3 API endpoint |
+| `MINIO_BUCKET` | `cardio-documents` | Bucket containing source PDFs |
+| `MINIO_ACCESS_KEY` | `minioadmin` in local Compose | MinIO access key |
+| `MINIO_SECRET_KEY` | `minioadmin` in local Compose | MinIO secret key |
+| `MINIO_SECURE` | `false` | Use HTTPS when the endpoint has no scheme |
+| `MINIO_REGION` | `us-east-1` | S3 signing region |
+
+Upload PDFs to the bucket with the MinIO client or another S3-compatible client.
+Then run ingestion from `ai/`:
+
+```bash
+python ingestion_pipeline.py
+```
+
+For a dry run, add `--dry-run`. Use `--prune` only when the bucket is the full
+corpus and rows for removed objects should be deleted.
 
 ### Comparing synchronous and asynchronous embedding throughput
 
-The benchmark compares sync and async embedding on the same local PDF chunks,
-without connecting to or writing to Neon. This sample uses four batches so the
-async run can use all four concurrent slots:
+The benchmark compares sync and async embedding on the same chunks loaded from
+MinIO, without connecting to or writing to Neon. This sample uses four batches so
+the async run can use all four concurrent slots:
 
 ```powershell
 python ai/benchmark_embeddings.py --max-chunks 400 --batch-size 100 --concurrency 4 --repeats 2
@@ -311,7 +337,8 @@ Requirements:
 
 - Docker with Docker Compose
 
-Build and start the FastAPI backend, PostgreSQL, and local observability stack:
+Build and start the FastAPI backend, PostgreSQL, MinIO, and local observability
+stack:
 
 ```bash
 docker compose up --build -d
@@ -321,8 +348,12 @@ The Collector accepts OTLP gRPC on port `4317` and OTLP HTTP on `4318`. Promethe
 Grafana, and Jaeger are exposed on ports `9090`, `3000`, and `16686`. Loki's API is
 bound to host loopback on port `3100`; other Compose services reach it over the
 internal network. Loki stores data in the `loki_data` volume mounted at `/loki`.
-The RAG CLI runs separately on the host; its default OTLP endpoint reaches the published
-Collector port. Run the CLI and submit a question to populate the RAG dashboard.
+MinIO's S3 API and console are available at `http://localhost:9000` and
+`http://localhost:9001`. For local development, the default credentials are
+`minioadmin` / `minioadmin`; create the `cardio-documents` bucket in the console
+and upload PDFs. Copy `.env.example` to `.env` for Compose and to `.env.local`
+for the AI CLI. The RAG CLI runs separately on the host; its default
+OTLP endpoint reaches the published Collector port.
 
 Apply database migrations from the project root:
 
@@ -342,7 +373,7 @@ Stop the stack with `Ctrl+C`, then remove its containers:
 docker compose down
 ```
 
-The named PostgreSQL, Prometheus, Grafana, and Loki volumes persist local data. Use the local
+The named PostgreSQL, MinIO, Prometheus, Grafana, and Loki volumes persist local data. Use the local
 credentials in `docker-compose.yml` only for development; deployments must provide their own
 secrets through the environment.
 

@@ -6,15 +6,14 @@ from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
 
 from full_text_schema import apply_full_text_search_migration
-from langchain_community.document_loaders import PyPDFLoader
 from langchain_core.documents import Document
 from langchain_postgres import PGVector
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from object_storage import load_storage_documents
 from settings import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
     COLLECTION_NAME,
-    DOCS_DIR,
     EMBEDDING_BATCH_SIZE,
     EMBEDDING_CONCURRENCY,
     EMBEDDING_MODEL,
@@ -36,22 +35,9 @@ EXISTING_IDS_SQL = text(
 )
 
 
-def load_documents(docs_path=DOCS_DIR):
-    """Load all PDF documents (one Document per page) in sorted file order."""
-    docs_path = Path(docs_path)
-    if not docs_path.exists():
-        raise FileNotFoundError(f"The documents directory does not exist: {docs_path}")
-
-    pdf_paths = sorted(docs_path.glob("*.pdf"), key=lambda path: path.name)
-    if not pdf_paths:
-        raise FileNotFoundError(f"No .pdf files found in {docs_path}.")
-
-    documents = []
-    for pdf_path in pdf_paths:
-        documents.extend(PyPDFLoader(str(pdf_path)).load())
-
-    print(f"Loaded {len(documents)} pages from {len(pdf_paths)} PDFs in {docs_path}.")
-    return documents
+def load_documents():
+    """Load PDF pages from the configured MinIO bucket."""
+    return load_storage_documents()
 
 
 def split_documents(documents, chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP):
@@ -70,9 +56,16 @@ def content_hash(content):
     return sha256(content.encode("utf-8")).hexdigest()
 
 
-def source_key_for(document, docs_dir=DOCS_DIR):
-    """Return the document source path relative to the docs directory."""
+def source_key_for(document, docs_dir=None):
+    """Return the stable bucket key, or a relative path for benchmark fixtures."""
+    source_key = document.metadata.get("source_key")
+    if source_key:
+        return str(source_key)
     source = Path(document.metadata.get("source", "unknown"))
+    if docs_dir is None:
+        from settings import DOCS_DIR
+
+        docs_dir = DOCS_DIR
     try:
         return source.resolve().relative_to(Path(docs_dir).resolve()).as_posix()
     except ValueError:
@@ -88,7 +81,7 @@ def chunk_id(source_key, digest, collection_name=COLLECTION_NAME):
     return str(uuid5(NAMESPACE_URL, f"{collection_name}:{source_key}:{digest}"))
 
 
-def prepare_chunks(chunks, docs_dir=DOCS_DIR, collection_name=COLLECTION_NAME):
+def prepare_chunks(chunks, docs_dir=None, collection_name=COLLECTION_NAME):
     """Assign IDs and metadata; collapse identical text within the same source."""
     prepared = {}
     for chunk in chunks:
@@ -213,7 +206,7 @@ async def embed_and_write_batches(
     return embedding_wall_seconds, embedding_worker_seconds, write_seconds, saved_chunks
 
 
-async def acreate_vector_store(chunks, prune=True, dry_run=False):
+async def acreate_vector_store(chunks, prune=False, dry_run=False):
     """Asynchronously embed new chunks, upsert them into Neon, and prune stale rows."""
     lookup_start = perf_counter()
     existing_ids = fetch_existing_ids()
@@ -275,7 +268,7 @@ async def acreate_vector_store(chunks, prune=True, dry_run=False):
         prune_seconds = perf_counter() - prune_started
         print(f"Deleted {len(stale)} stale chunks.")
     elif stale:
-        print(f"Skipped deleting {len(stale)} stale chunks (--no-prune).")
+        print("Skipped deleting stale chunks; pass --prune to remove them.")
 
     print(
         f"Upserted {len(pending)} new chunks into Neon collection '{COLLECTION_NAME}' "
@@ -291,22 +284,22 @@ async def acreate_vector_store(chunks, prune=True, dry_run=False):
     return vector_store
 
 
-def create_vector_store(chunks, prune=True, dry_run=False):
+def create_vector_store(chunks, prune=False, dry_run=False):
     """Synchronous compatibility wrapper for scripts and existing callers."""
     return asyncio.run(acreate_vector_store(chunks, prune=prune, dry_run=dry_run))
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Ingest docs/*.pdf into Neon pgvector.")
+    parser = argparse.ArgumentParser(description="Ingest PDFs from MinIO into Neon pgvector.")
     parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print planned counts and estimated tokens without writing or embedding.",
     )
     parser.add_argument(
-        "--no-prune",
+        "--prune",
         action="store_true",
-        help="Do not delete stored chunks that this run no longer produces.",
+        help="Delete stored chunks absent from the MinIO bucket. Use only if it is the full corpus.",
     )
     return parser.parse_args(argv)
 
@@ -323,7 +316,7 @@ def main(argv=None):
     if not chunks:
         raise RuntimeError("Loading and splitting produced zero chunks; refusing to continue.")
 
-    create_vector_store(chunks, prune=not args.no_prune, dry_run=args.dry_run)
+    create_vector_store(chunks, prune=args.prune, dry_run=args.dry_run)
     end_time = perf_counter()
     print(
         f"Timing: document loading={load_seconds:.2f}s; "

@@ -7,6 +7,7 @@ langchain-text-splitters
 openai
 pydantic
 python-dotenv
+boto3
 pypdf
 fonttools
 psycopg[binary]

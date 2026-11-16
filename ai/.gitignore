@@ -9,7 +9,7 @@ neon.json
 neon.lock
 neon.config.*
 
-# Local documents and source corpora
+# Local source PDFs are not committed; ingestion reads from MinIO.
 docs/
 *.pdf
 RAG_Documents.txt

@@ -120,7 +120,7 @@ def run_async_benchmark(texts, embeddings, *, batch_size, concurrency, repeats=1
 
 
 def load_benchmark_texts(max_chunks):
-    """Load and split the local PDF corpus, keeping distinct chunk text only."""
+    """Load and split configured MinIO PDFs, keeping distinct chunk text only."""
     from ingestion_pipeline import load_documents, prepare_chunks, split_documents
 
     chunks = prepare_chunks(split_documents(load_documents()))
