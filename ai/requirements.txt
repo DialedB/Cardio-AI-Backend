@@ -9,6 +9,7 @@ pydantic
 python-dotenv
 boto3
 pypdf
+typing
 fonttools
 psycopg[binary]
 opentelemetry-api==1.45.2
