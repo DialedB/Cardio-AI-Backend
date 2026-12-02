@@ -30,13 +30,12 @@ NEON_WRITE_BATCH_SIZE = max(1, int(os.getenv("NEON_WRITE_BATCH_SIZE", "500")))
 OPENAI_TIMEOUT_SECONDS = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "30"))
 OPENAI_MAX_RETRIES = max(0, int(os.getenv("OPENAI_MAX_RETRIES", "2")))
 
-# MinIO exposes the S3 API. Keep credentials in local environment variables.
-MINIO_ENDPOINT = os.getenv("MINIO_ENDPOINT", "localhost:9000")
-MINIO_ACCESS_KEY = os.getenv("MINIO_ACCESS_KEY", "")
-MINIO_SECRET_KEY = os.getenv("MINIO_SECRET_KEY", "")
-MINIO_BUCKET = os.getenv("MINIO_BUCKET", "cardio-documents")
-MINIO_SECURE = os.getenv("MINIO_SECURE", "false").strip().lower() in {"1", "true", "yes"}
-MINIO_REGION = os.getenv("MINIO_REGION", "us-east-1")
+# Neon Object Storage uses Neon's branch-scoped, S3-compatible endpoint and credentials.
+NEON_STORAGE_ENDPOINT = os.getenv("AWS_ENDPOINT_URL_S3", "")
+NEON_STORAGE_REGION = os.getenv("AWS_REGION", "")
+NEON_STORAGE_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "")
+NEON_STORAGE_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "")
+NEON_STORAGE_BUCKET = os.getenv("NEON_STORAGE_BUCKET", "")
 RAG_MODEL_NAME = os.getenv("RAG_MODEL_NAME", "gpt-6-astra")
 SAFETY_REVIEW_MODEL = os.getenv("SAFETY_REVIEW_MODEL", "gpt-4o-mini")
 # Most recent chat messages sent to the models with each question.

@@ -36,7 +36,7 @@ EXISTING_IDS_SQL = text(
 
 
 def load_documents():
-    """Load PDF pages from the configured MinIO bucket."""
+    """Load PDF pages from the configured Neon Object Storage bucket."""
     return load_storage_documents()
 
 
@@ -290,7 +290,7 @@ def create_vector_store(chunks, prune=False, dry_run=False):
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Ingest PDFs from MinIO into Neon pgvector.")
+    parser = argparse.ArgumentParser(description="Ingest PDFs from Neon Object Storage into Neon pgvector.")
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -299,7 +299,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--prune",
         action="store_true",
-        help="Delete stored chunks absent from the MinIO bucket. Use only if it is the full corpus.",
+        help="Delete stored chunks absent from the Neon Object Storage bucket. Use only if it is the full corpus.",
     )
     return parser.parse_args(argv)
 
