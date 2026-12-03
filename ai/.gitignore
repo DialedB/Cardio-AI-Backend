@@ -15,6 +15,7 @@ docs/
 RAG_Documents.txt
 *.docx
 *.md
+*.png
 
 # Local environments and generated artifacts
 .venv/
