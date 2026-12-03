@@ -13,6 +13,8 @@ neon.config.*
 docs/
 *.pdf
 RAG_Documents.txt
+*.docx
+*.md
 
 # Local environments and generated artifacts
 .venv/
