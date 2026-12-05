@@ -127,42 +127,78 @@ embeddings, and full-text retrieval. It runs separately from the FastAPI backend
 
 ### Ingestion behavior
 
-The ingestion script reads top-level PDF files from `ai/docs/` in filename
-order. PDFs and the `docs/` directory are ignored by Git, so add source PDFs
-locally.
+The ingestion script reads PDFs from the configured Neon Object Storage bucket using
+Neon's S3-compatible endpoint and branch-scoped credentials. It sorts object keys
+before processing. The full object key is the stable source identifier used in chunk
+metadata and IDs.
 
 Each loaded PDF page is split into chunks. The default chunk size is 1,000
 characters with 100 characters of overlap. These values can be changed with
 `RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`.
 
-Chunk IDs are based on the collection name, the PDF path relative to `ai/docs/`,
-and a SHA-256 hash of the chunk text. They do not depend on chunk position.
-Unchanged IDs already in the collection are skipped. Repeated identical chunks
-within one source are collapsed; identical text in different source files
-remains stored as separate chunks, though its embedding is reused within an
-ingestion run.
+Chunk IDs are based on the collection name, the Neon object key, and a SHA-256
+hash of the chunk text. They do not depend on chunk position. Unchanged IDs already
+in the collection are skipped. Repeated identical chunks within one source are
+collapsed; identical text in different source files remains stored as separate
+chunks, though its embedding is reused within an ingestion run.
 
-By default, ingestion deletes rows in the collection that are not present in the
-current PDF input. Treat the configured collection as belonging to this corpus
-when using the default behavior. Pass `--no-prune` to retain rows absent from
-the current input.
+By default, ingestion preserves stored rows that are absent from the current
+bucket. Pass `--prune` only when the bucket is the complete corpus and stale rows
+should be deleted.
 
-Ingestion now embeds batches asynchronously, with up to four concurrent batches
-by default. Set `EMBEDDING_CONCURRENCY` to change this limit. Neon writes remain
+Ingestion embeds batches asynchronously, with up to four concurrent batches by
+default. Set `EMBEDDING_CONCURRENCY` to change this limit. Neon writes remain
 bounded and are applied after each concurrent embedding group. The reported
-embedding wall time measures elapsed time across those groups; combined worker
-time is the sum of their individual embedding durations.
+embedding wall time measures elapsed time across those groups; combined worker time
+is the sum of their individual embedding durations.
 
-`--dry-run` reports the current, new, unchanged, and stale chunk counts and
-estimates embedding tokens without requesting embeddings or writing data. It
-still connects to Neon to look up existing chunk IDs. If `tiktoken` is not
-available, the token estimate is approximate.
+`--dry-run` reports the bucket's new, unchanged, and stale chunk counts and
+estimates embedding tokens without requesting embeddings or writing data. It still
+connects to Neon Object Storage and the Neon database to list sources and look up
+existing chunk IDs. If `tiktoken` is not available, the token estimate is
+approximate.
+
+### Neon Object Storage source files
+
+Create a bucket on the Neon branch used by the application, then upload source PDFs
+to it. The Neon CLI can provision a bucket and pull its branch-scoped S3 credentials:
+
+```bash
+neon config add bucket cardio-documents
+neon deploy
+neon env pull
+```
+
+Set `NEON_STORAGE_BUCKET` to the provisioned bucket name alongside these variables
+in the process environment or the repository-root `.env.local` used by the AI CLI:
+
+| Variable | Purpose |
+| --- | --- |
+| `AWS_ENDPOINT_URL_S3` | Neon Object Storage endpoint for the linked branch |
+| `AWS_REGION` | Neon storage region |
+| `AWS_ACCESS_KEY_ID` | Neon branch-scoped storage credential ID |
+| `AWS_SECRET_ACCESS_KEY` | Neon branch-scoped storage secret |
+| `NEON_STORAGE_BUCKET` | Bucket containing source PDFs |
+
+The endpoint must be the HTTPS Neon Object Storage endpoint. The ingestion client
+rejects other S3 providers. For credentials and endpoint setup, see [Neon Object
+Storage documentation](https://neon.com/docs/storage/get-started).
+
+Upload PDFs with the Neon Console, Neon CLI, or an S3-compatible client configured
+with the Neon endpoint and credentials. Then run ingestion from `ai/`:
+
+```bash
+python ingestion_pipeline.py
+```
+
+For a dry run, add `--dry-run`. Use `--prune` only when the bucket is the full
+corpus and rows for removed objects should be deleted.
 
 ### Comparing synchronous and asynchronous embedding throughput
 
-The benchmark compares sync and async embedding on the same local PDF chunks,
-without connecting to or writing to Neon. This sample uses four batches so the
-async run can use all four concurrent slots:
+The benchmark compares sync and async embedding on the same chunks loaded from
+Neon Object Storage, without connecting to or writing to the Neon database. This sample uses four batches so
+the async run can use all four concurrent slots:
 
 ```powershell
 python ai/benchmark_embeddings.py --max-chunks 400 --batch-size 100 --concurrency 4 --repeats 2
@@ -357,7 +393,8 @@ Requirements:
 
 - Docker with Docker Compose
 
-Build and start the FastAPI backend, PostgreSQL, and local observability stack:
+Build and start the FastAPI backend, PostgreSQL, and local observability
+stack:
 
 ```bash
 docker compose up --build -d
@@ -367,9 +404,10 @@ The Collector accepts OTLP gRPC on port `4317` and OTLP HTTP on `4318`. Promethe
 Grafana, and Jaeger are exposed on ports `9090`, `3000`, and `16686`. Loki's API is
 bound to host loopback on port `3100`; other Compose services reach it over the
 internal network. Loki stores data in the `loki_data` volume mounted at `/loki`.
-The RAG CLI runs separately on the host; its default OTLP endpoint reaches the published
-Collector port. Run the CLI and submit a question to populate the RAG dashboard.
-
+Copy `.env.example` to `.env` for Compose and to `.env.local` for the AI CLI. Add
+Neon Object Storage credentials to the AI CLI environment; see [Neon Object Storage
+source files](#neon-object-storage-source-files). The RAG CLI runs separately on the
+host; its default OTLP endpoint reaches the published Collector port.
 Apply database migrations from the project root:
 
 ```bash
