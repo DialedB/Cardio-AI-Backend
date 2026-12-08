@@ -398,13 +398,28 @@ class RagService:
                 "Hello! I can help with general educational questions about "
                 "cardiovascular health. What would you like to ask?"
             )
+            try:
+                flagged = self._moderate(
+                    reply, operation="conversational_answer_moderation"
+                )
+            except Exception as exc:
+                return fail_closed(
+                    "conversational answer moderation", exc, outcome="safety_fallback"
+                )
+            if flagged:
+                logger.info("Conversational reply rejected by moderation")
+                return AnswerResult(
+                    add_disclaimer(FILTER_REFUSAL),
+                    "safety_rejected",
+                    record_in_history=False,
+                    stage="conversational answer moderation",
+                )
             return AnswerResult(
                 add_disclaimer(reply),
                 "answered",
                 record_in_history=False,
                 stage="intent router",
             )
-
         if route.intent == "out_of_scope":
             logger.info("Input rejected as outside cardiovascular scope")
             return AnswerResult(
@@ -497,10 +512,14 @@ class RagService:
         if not isinstance(previous, AIMessage):
             return False
         previous_text = message_text(previous)
-        return (
-            CLINICAL_DISCLAIMER.strip().lower() in previous_text.lower()
-            and previous_text.rstrip().endswith("?")
-        )
+        disclaimer = CLINICAL_DISCLAIMER.strip().lower()
+        disclaimer_index = previous_text.lower().rfind(disclaimer)
+        if disclaimer_index < 0:
+            return False
+
+        before_disclaimer = previous_text[:disclaimer_index].rstrip()
+        after_disclaimer = previous_text[disclaimer_index + len(disclaimer):].rstrip()
+        return before_disclaimer.endswith("?") or after_disclaimer.endswith("?")
 
     def _route_intent(
         self, question: str, history: Sequence[BaseMessage] = ()

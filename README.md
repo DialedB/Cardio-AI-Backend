@@ -232,8 +232,9 @@ because answers vary between runs, and reports per question and overall:
   the expected file;
 - seconds per run, token use per model, and an approximate cost.
 
-Questions whose expected sources are not in the Neon collection are skipped, so
-copy the PDFs into `ai/docs/` and run ingestion first. From `ai/`:
+Questions whose expected source keys are not present in the configured Neon
+collection are skipped by default. The source keys in
+`ai/eval/questions.jsonl` must match the PDFs' object keys. From `ai/`:
 
 ```bash
 python evaluate.py --filters-only                           # input filters only; no OpenAI or database
@@ -461,7 +462,8 @@ check the fail-closed and fallback behavior of each query step, conversation iso
 review outcomes, the `RAGInterface` adapter, and the CLI. The evaluation tests validate
 `ai/eval/questions.jsonl`, check that its guard questions match the current input filters, and
 test the scoring logic and run loop with the same fakes; they do not run the evaluation itself.
-When `ai/docs/` is present, they also check that every expected source file exists there.
+Evaluation source availability is checked against the configured Neon collection using
+the source keys stored with ingested chunks; local PDF files are not required.
 At pytest session start, `conftest.py` checks Grafana's health endpoint and the configured OTLP
 Collector port. If either is unavailable, RAG telemetry exporters are disabled for that test run
 to prevent exporter retry noise. Pytest prints both availability results in its session header.

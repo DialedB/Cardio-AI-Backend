@@ -175,6 +175,24 @@ def test_questions_match_neon_object_source_keys_exactly():
     assert evaluate.runnable(question, {"comprehensive-review.pdf"}) is False
     assert evaluate.runnable({"id": "x", "expect": "empty"}, set()) is True
 
+
+def test_list_uses_ingested_neon_source_keys_without_local_pdf_warning(
+    tmp_path, monkeypatch, capsys
+):
+    question = QUESTION | {"sources": ["clinical/reviews/comprehensive-review.pdf"]}
+    questions_path = write_questions(tmp_path, question)
+    monkeypatch.setattr(
+        evaluate,
+        "ingested_sources",
+        lambda: {"clinical/reviews/comprehensive-review.pdf"},
+    )
+
+    assert evaluate.main(["--list", "--questions", str(questions_path)]) == 0
+
+    output = capsys.readouterr().out
+    assert "ready" in output
+    assert "ai/docs" not in output
+
 def test_select_by_id_and_tag():
     questions = [QUESTION | {"tags": ["drugs"]}, {"id": "other", "tags": ["guard"]}]
 

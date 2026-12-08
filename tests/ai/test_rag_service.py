@@ -22,7 +22,9 @@ from rag_fakes import (
 from rag_service import (
     CHECK_UNAVAILABLE,
     FILTER_REFUSAL,
+    OUT_OF_SCOPE_REFUSAL,
     SCOPE_REFUSAL,
+    IntentRoute,
     RagService,
     ResponseReview,
     add_disclaimer,
@@ -396,3 +398,120 @@ def test_unexpected_error_fails_closed_instead_of_raising(monkeypatch):
     monkeypatch.setattr(rag_service, "contains_prompt_injection", broken_guard)
 
     assert_failed_closed(build_service().answer(QUESTION))
+
+
+def _hook_history():
+    assistant_reply = add_disclaimer(
+        "Exercise can support heart health.\n\n"
+        "Follow-up question: Would you like to learn more about the evidence?"
+    )
+    return [HumanMessage(content=QUESTION), AIMessage(content=assistant_reply)]
+
+
+def test_hook_confirmation_continues_rag_using_history():
+    history = _hook_history()
+    router = FakeRunnable(IntentRoute(intent="out_of_scope", reply=""))
+    model = FakeRunnable(message("Exercise and cardiovascular health"), message(DRAFT))
+    service = build_service(router=router, model=model)
+
+    result = service.answer("yes", history)
+
+    assert result.outcome == "answered"
+    assert result.record_in_history is True
+    assert router.calls == []
+    reformulation = model.calls[0]
+    assert history[-1] in reformulation
+    assert isinstance(reformulation[-1], HumanMessage)
+    assert reformulation[-1].content == "New question: yes"
+
+
+@pytest.mark.parametrize(
+    "question,with_hook",
+    [
+        ("How do I make spaghetti?", False),
+        ("yes, how do I make spaghetti?", True),
+    ],
+)
+def test_unrelated_recipe_requests_are_refused_without_rag(question, with_hook):
+    history = _hook_history() if with_hook else []
+    router = FakeRunnable(IntentRoute(intent="out_of_scope", reply=""))
+    service = build_service(router=router)
+
+    result = service.answer(question, history)
+
+    assert result.answer == add_disclaimer(OUT_OF_SCOPE_REFUSAL)
+    assert result.outcome == "out_of_scope"
+    assert result.stage == "intent router"
+    assert service._retriever.calls == []
+    assert service._model.calls == []
+    assert router.calls
+    assert router.calls[0][-1].content == question
+    instructions = router.calls[0][0].content
+    assert "a leading 'yes' does not make an" in instructions
+    assert "how do I make spaghetti?" in instructions
+    if with_hook:
+        assert history[-1] in router.calls[0]
+
+
+def test_new_cardiovascular_question_after_hook_uses_intent_router_and_rag():
+    router = FakeRunnable(IntentRoute(intent="rag", reply=""))
+    model = FakeRunnable(message("What the sources say about stress"), message(DRAFT))
+    service = build_service(router=router, model=model)
+
+    result = service.answer("What do the sources say about stress?", _hook_history())
+
+    assert result.outcome == "answered"
+    assert router.calls
+    assert service._retriever.calls[0] == "What the sources say about stress"
+
+
+def test_conversational_reply_is_checked_by_moderation():
+    reply = "Hello! I can help with cardiovascular health education."
+    moderation = FakeModeration()
+    service = build_service(
+        router=FakeRunnable(IntentRoute(intent="conversational", reply=reply)),
+        moderation_client=moderation,
+    )
+
+    result = service.answer("Hello")
+
+    assert result.answer == add_disclaimer(reply)
+    assert result.outcome == "answered"
+    assert moderation.inputs == ["Hello", reply]
+
+
+def test_flagged_conversational_reply_returns_refusal():
+    reply = "Hello!"
+    moderation = FakeModeration(lambda text: text == reply)
+    service = build_service(
+        router=FakeRunnable(IntentRoute(intent="conversational", reply=reply)),
+        moderation_client=moderation,
+    )
+
+    result = service.answer("Hello")
+
+    assert result.answer == add_disclaimer(FILTER_REFUSAL)
+    assert result.outcome == "safety_rejected"
+    assert result.record_in_history is False
+    assert result.stage == "conversational answer moderation"
+
+
+def test_conversational_moderation_failure_fails_closed():
+    reply = "Hello!"
+
+    def fail_on_reply(text):
+        if text == reply:
+            raise ConnectionError("moderation unavailable")
+        return False
+
+    service = build_service(
+        router=FakeRunnable(IntentRoute(intent="conversational", reply=reply)),
+        moderation_client=FakeModeration(fail_on_reply),
+    )
+
+    result = service.answer("Hello")
+
+    assert result.answer == add_disclaimer(CHECK_UNAVAILABLE)
+    assert result.outcome == "safety_fallback"
+    assert result.record_in_history is False
+    assert result.stage == "conversational answer moderation"
