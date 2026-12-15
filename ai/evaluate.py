@@ -34,7 +34,6 @@ from pathlib import Path  # noqa: E402
 from langchain_core.messages import AIMessage, HumanMessage  # noqa: E402
 from settings import (  # noqa: E402
     COLLECTION_NAME,
-    DOCS_DIR,
     RAG_MODEL_NAME,
     SAFETY_REVIEW_MODEL,
     get_neon_connection_url,
@@ -471,13 +470,6 @@ def main(argv=None) -> int:
     if args.filters_only:
         return report_filters(questions)
     available = ingested_sources()
-    missing_files = sorted(
-        {s for q in questions for s in q.get("sources", [])}
-        - {path.name for path in Path(DOCS_DIR).glob("*.pdf")}
-    )
-    if missing_files:
-        print(f"Warning: expected sources not found in {DOCS_DIR}: {missing_files}")
-
     skipped = [] if args.include_missing else [
         q["id"] for q in questions if not runnable(q, available)
     ]

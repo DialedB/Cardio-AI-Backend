@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import socket
 import time
 import traceback
 from contextlib import contextmanager
@@ -33,13 +34,31 @@ resource = Resource.create(
         "telemetry.sdk.name": "opentelemetry",
     }
 )
+
 OTLP_ENDPOINT = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4317")
 OTLP_INSECURE = urlsplit(OTLP_ENDPOINT).scheme == "http"
-TELEMETRY_EXPORTS_ENABLED = os.getenv("CARDIO_RAG_TELEMETRY_DISABLED", "").lower() not in {
+
+
+def _is_otlp_endpoint_reachable(endpoint: str, timeout: float = 0.5) -> bool:
+    """Return True if the OTLP collector (e.g., Grafana/Docker) is listening."""
+    parsed = urlsplit(endpoint if "://" in endpoint else f"http://{endpoint}")
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 4317
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+_telemetry_disabled_by_env = os.getenv("CARDIO_RAG_TELEMETRY_DISABLED", "").lower() in {
     "1",
     "true",
     "yes",
 }
+TELEMETRY_EXPORTS_ENABLED = (
+    not _telemetry_disabled_by_env and _is_otlp_endpoint_reachable(OTLP_ENDPOINT)
+)
 
 tracer_provider = TracerProvider(resource=resource)
 trace.set_tracer_provider(tracer_provider)

@@ -10,11 +10,14 @@ PIPELINE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PIPELINE_DIR.parent
 DOCS_DIR = PIPELINE_DIR / "docs"
 
-# Load environment variables in precedence order: process environment, the
-# repo-root .env.local, then pipeline-local files without overriding earlier values.
-load_dotenv(PROJECT_ROOT / ".env.local")
-load_dotenv(PIPELINE_DIR / ".env.local", override=False)
-load_dotenv(PIPELINE_DIR / ".env", override=False)
+def load_environment():
+    """Load local environment files without overriding process variables."""
+    load_dotenv(PROJECT_ROOT / ".env.local")
+    load_dotenv(PIPELINE_DIR / ".env.local", override=False)
+    load_dotenv(PIPELINE_DIR / ".env", override=False)
+
+
+load_environment()
 
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-large")
 COLLECTION_NAME = os.getenv("NEON_VECTOR_COLLECTION", "ai_health_documents_v3")
@@ -26,6 +29,13 @@ NEON_WRITE_BATCH_SIZE = max(1, int(os.getenv("NEON_WRITE_BATCH_SIZE", "500")))
 # Query-time OpenAI calls: a stalled request raises after the timeout instead of hanging.
 OPENAI_TIMEOUT_SECONDS = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "30"))
 OPENAI_MAX_RETRIES = max(0, int(os.getenv("OPENAI_MAX_RETRIES", "2")))
+
+# Neon Object Storage uses Neon's branch-scoped, S3-compatible endpoint and credentials.
+NEON_STORAGE_ENDPOINT = os.getenv("AWS_ENDPOINT_URL_S3", "")
+NEON_STORAGE_REGION = os.getenv("AWS_REGION", "")
+NEON_STORAGE_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "")
+NEON_STORAGE_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "")
+NEON_STORAGE_BUCKET = os.getenv("NEON_STORAGE_BUCKET", "")
 RAG_MODEL_NAME = os.getenv("RAG_MODEL_NAME", "gpt-6-astra")
 SAFETY_REVIEW_MODEL = os.getenv("SAFETY_REVIEW_MODEL", "gpt-4o-mini")
 # Most recent chat messages sent to the models with each question.

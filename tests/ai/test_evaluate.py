@@ -1,7 +1,6 @@
 """evaluate.py: question file validation, scoring, aggregation, and the run loop (offline)."""
 
 import json
-from pathlib import Path
 
 import evaluate
 import pytest
@@ -55,17 +54,6 @@ def test_repository_question_file_is_valid():
     assert len(REPOSITORY_QUESTIONS) >= 100
     assert {q["expect"] for q in REPOSITORY_QUESTIONS} <= set(evaluate.BEHAVIOURS)
     assert {"guard", "history", "out of corpus", "lay wording", "multilingual"} <= tags
-
-
-def test_repository_question_sources_exist_in_local_docs():
-    docs = Path(evaluate.DOCS_DIR)
-    if not docs.is_dir():
-        pytest.skip("ai/docs is not present (PDFs are kept out of git)")
-    available = {path.name for path in docs.glob("*.pdf")}
-    expected = {source for q in REPOSITORY_QUESTIONS for source in q.get("sources", [])}
-
-    # A missing file is either a typo in questions.jsonl or a PDF not yet copied to ai/docs.
-    assert sorted(expected - available) == []
 
 
 @pytest.mark.parametrize(
@@ -180,11 +168,30 @@ def test_cost_estimate_matches_dated_model_names():
     assert evaluate.estimate_cost({"unknown-model": {"input_tokens": 1}}) is None
 
 
-def test_questions_without_ingested_sources_are_skipped():
-    assert evaluate.runnable(QUESTION, {"comprehensive-review.pdf"}) is True
-    assert evaluate.runnable(QUESTION, {"other.pdf"}) is False
+def test_questions_match_neon_object_source_keys_exactly():
+    question = QUESTION | {"sources": ["clinical/reviews/comprehensive-review.pdf"]}
+
+    assert evaluate.runnable(question, {"clinical/reviews/comprehensive-review.pdf"}) is True
+    assert evaluate.runnable(question, {"comprehensive-review.pdf"}) is False
     assert evaluate.runnable({"id": "x", "expect": "empty"}, set()) is True
 
+
+def test_list_uses_ingested_neon_source_keys_without_local_pdf_warning(
+    tmp_path, monkeypatch, capsys
+):
+    question = QUESTION | {"sources": ["clinical/reviews/comprehensive-review.pdf"]}
+    questions_path = write_questions(tmp_path, question)
+    monkeypatch.setattr(
+        evaluate,
+        "ingested_sources",
+        lambda: {"clinical/reviews/comprehensive-review.pdf"},
+    )
+
+    assert evaluate.main(["--list", "--questions", str(questions_path)]) == 0
+
+    output = capsys.readouterr().out
+    assert "ready" in output
+    assert "ai/docs" not in output
 
 def test_select_by_id_and_tag():
     questions = [QUESTION | {"tags": ["drugs"]}, {"id": "other", "tags": ["guard"]}]
