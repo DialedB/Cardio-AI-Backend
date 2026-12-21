@@ -20,7 +20,9 @@ def create_storage_client():
         import boto3
         from botocore.config import Config
     except ImportError as error:
-        raise RuntimeError("Neon Object Storage requires boto3 from ai/requirements.txt.") from error
+        raise RuntimeError(
+            "Neon Object Storage requires boto3 from ai/requirements.txt."
+        ) from error
 
     missing = [
         name
