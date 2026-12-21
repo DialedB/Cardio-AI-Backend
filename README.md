@@ -79,8 +79,12 @@ models, repositories, identity rules, and background tasks remain intentionally 
 
 Configuration is loaded from environment variables through
 [`backend/config.py`](backend/config.py). Supported variables are `APP_NAME`, `APP_ENV`,
-`DEBUG`, `DATABASE_URL`, and `LOG_LEVEL`. The example file contains local-only values and no
-production credentials.
+`DEBUG`, `DATABASE_URL`, `LOG_LEVEL`, and `CORS_ORIGINS`. The example file contains local-only
+values and no production credentials.
+
+Set `CORS_ORIGINS` to a JSON array of allowed browser origins, for example
+`CORS_ORIGINS=["https://app.example.org"]`. The default is an empty list. Only
+`APP_ENV=local` permits a wildcard origin (`"*"`).
 
 [`backend/db/session.py`](backend/db/session.py) provides lazy SQLAlchemy engine and session
 factory construction for PostgreSQL. Importing the FastAPI app does not connect to the
