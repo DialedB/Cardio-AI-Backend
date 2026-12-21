@@ -6,22 +6,41 @@ from pathlib import Path
 from dotenv import load_dotenv
 from langchain_openai import OpenAIEmbeddings
 
-
 PIPELINE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PIPELINE_DIR.parent
 DOCS_DIR = PIPELINE_DIR / "docs"
 
-# Load the Neon-linked variables first; preserve any provider keys in the
-# pipeline-local .env without allowing it to replace the Neon connection URL.
-load_dotenv(PROJECT_ROOT / ".env.local")
-load_dotenv(PIPELINE_DIR / ".env", override=False)
+def load_environment():
+    """Load local environment files without overriding process variables."""
+    load_dotenv(PROJECT_ROOT / ".env.local")
+    load_dotenv(PIPELINE_DIR / ".env.local", override=False)
+    load_dotenv(PIPELINE_DIR / ".env", override=False)
+
+
+load_environment()
 
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "text-embedding-3-large")
 COLLECTION_NAME = os.getenv("NEON_VECTOR_COLLECTION", "ai_health_documents_v3")
 CHUNK_SIZE = int(os.getenv("RAG_CHUNK_SIZE", "1000"))
 CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP", "100"))
 EMBEDDING_BATCH_SIZE = max(1, int(os.getenv("EMBEDDING_BATCH_SIZE", "1000")))
+EMBEDDING_CONCURRENCY = max(1, int(os.getenv("EMBEDDING_CONCURRENCY", "4")))
 NEON_WRITE_BATCH_SIZE = max(1, int(os.getenv("NEON_WRITE_BATCH_SIZE", "500")))
+# Query-time OpenAI calls: a stalled request raises after the timeout instead of hanging.
+OPENAI_TIMEOUT_SECONDS = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "30"))
+OPENAI_MAX_RETRIES = max(0, int(os.getenv("OPENAI_MAX_RETRIES", "2")))
+
+# Neon Object Storage uses Neon's branch-scoped, S3-compatible endpoint and credentials.
+NEON_STORAGE_ENDPOINT = os.getenv("AWS_ENDPOINT_URL_S3", "")
+NEON_STORAGE_REGION = os.getenv("AWS_REGION", "")
+NEON_STORAGE_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "")
+NEON_STORAGE_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "")
+NEON_STORAGE_BUCKET = os.getenv("NEON_STORAGE_BUCKET", "")
+RAG_MODEL_NAME = os.getenv("RAG_MODEL_NAME", "gpt-6-astra")
+SAFETY_REVIEW_MODEL = os.getenv("SAFETY_REVIEW_MODEL", "gpt-4o-mini")
+# Most recent chat messages sent to the models with each question.
+RAG_MAX_HISTORY_MESSAGES = max(1, int(os.getenv("RAG_MAX_HISTORY_MESSAGES", "20")))
+
 
 def get_embeddings() -> OpenAIEmbeddings:
     """Return configured OpenAIEmbeddings with batching enabled."""
@@ -29,6 +48,8 @@ def get_embeddings() -> OpenAIEmbeddings:
         model=EMBEDDING_MODEL,
         chunk_size=EMBEDDING_BATCH_SIZE,
     )
+
+
 def get_neon_connection_url() -> str:
     """Return the direct Neon URL in psycopg 3 SQLAlchemy URL format."""
     # This is a long-running local process, and PGVector initializes schema
@@ -41,9 +62,9 @@ def get_neon_connection_url() -> str:
         )
 
     if url.startswith("postgres://"):
-        return "postgresql+psycopg://" + url[len("postgres://"):]
+        return "postgresql+psycopg://" + url[len("postgres://") :]
     if url.startswith("postgresql://"):
-        return "postgresql+psycopg://" + url[len("postgresql://"):]
+        return "postgresql+psycopg://" + url[len("postgresql://") :]
     if url.startswith("postgresql+psycopg2://"):
-        return "postgresql+psycopg://" + url[len("postgresql+psycopg2://"):]
+        return "postgresql+psycopg://" + url[len("postgresql+psycopg2://") :]
     return url

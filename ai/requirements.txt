@@ -7,4 +7,12 @@ langchain-text-splitters
 openai
 pydantic
 python-dotenv
-rank-bm25
+boto3
+pypdf
+typing
+fonttools
+psycopg[binary]
+opentelemetry-api==1.45.2
+opentelemetry-sdk==1.45.2
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
+opentelemetry-instrumentation-logging==0.66b2

@@ -9,10 +9,13 @@ neon.json
 neon.lock
 neon.config.*
 
-# Local documents and source corpora
+# Local source PDFs are not committed; ingestion reads from MinIO.
 docs/
 *.pdf
 RAG_Documents.txt
+*.docx
+*.md
+*.png
 
 # Local environments and generated artifacts
 .venv/
@@ -23,3 +26,9 @@ __pycache__/
 db/
 *.sqlite
 *.sqlite3
+*.yml
+
+# RAG evaluation reports (evaluate.py --output)
+eval/results/
+eval/results*.json
+
