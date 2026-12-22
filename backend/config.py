@@ -1,3 +1,4 @@
+
 """Environment-backed application configuration."""
 
 from functools import lru_cache
@@ -20,7 +21,13 @@ class Settings(BaseSettings):
         validation_alias="DATABASE_URL",
     )
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
-    cors_origins: list[str] = Field(default_factory=list, validation_alias="CORS_ORIGINS")
+    rag_implementation: str | None = Field(
+        default=None, validation_alias="RAG_IMPLEMENTATION"
+    )
+    cors_origins: list[str] = Field(
+        default_factory=list, validation_alias="CORS_ORIGINS"
+    )
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

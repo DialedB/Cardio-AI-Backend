@@ -4,11 +4,13 @@
 
 CardioSmart is a Python backend project for a cardiovascular application. This repository
 currently provides a production-oriented starting point: a FastAPI modular monolith,
-PostgreSQL session infrastructure, a neutral RAG contract, and an independent SafeRAG wrapper.
+PostgreSQL session infrastructure, a neutral RAG contract, and an independent SafeRAG
+security wrapper.
 
-The repository contains three separately owned areas. The backend team owns the application
-and its integration boundary. The AI team owns the standalone RAG implementation. SafeRAG sits
-between them as a security wrapper around a small shared protocol.
+The repository contains separately owned areas. The backend team owns the application
+and its integration boundary. The AI team owns the standalone RAG implementation.
+The backend loads its configured RAG implementation directly; SafeRAG remains an
+independent wrapper and is not part of the backend's current RAG integration path.
 
 ## Architecture
 
@@ -20,20 +22,21 @@ The intended RAG call path is:
 
 ```text
 Backend application
-        ↓
+       ↓
 backend/integrations/rag_client.py
-        ↓
-SafeRAG
-        ↓
+       ↓
 shared RAG interface
-        ↓
+       ↑
 AI implementation supplied at runtime
 ```
 
-The backend does not implement retrieval or generation. Its `RAGClient` accepts a
-protocol-compatible secured RAG object, which should be a `SafeRAG` instance in production.
-SafeRAG inspects a request, calls the provided RAG implementation, and inspects the response.
-It does not import from `ai/` or depend on AI implementation details.
+The backend does not implement retrieval or generation. At startup it loads the RAG
+implementation named by `RAG_IMPLEMENTATION` and passes it directly to its `RAGClient` (see
+[Backend](#backend)).
+
+SafeRAG is an independent wrapper that can inspect a request, call a provided RAG
+implementation, and inspect the response. It does not import from `ai/` or depend
+on AI implementation details. It is not currently used by the backend integration.
 
 ## Repository Structure
 
@@ -65,26 +68,46 @@ but are not represented by Git until their owners add content.
 [`backend/main.py`](backend/main.py) is the small application composition root. It creates the
 FastAPI application and registers these routes:
 
-| Route | Current behavior |
-| --- | --- |
-| `GET /api/health` | Returns HTTP 200 with service status |
-| `GET /api/auth` | Returns HTTP 501 |
-| `GET /api/users` | Returns HTTP 501 |
-| `GET /api/conversations` | Returns HTTP 501 |
-| `GET /api/documents` | Returns HTTP 501 |
-| `POST /api/query` | Returns HTTP 501 |
+| Route                    | Current behavior                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `GET /api/health`        | Returns HTTP 200 with service status                                                |
+| `GET /api/auth`          | Returns HTTP 501                                                                    |
+| `GET /api/users`         | Returns HTTP 501                                                                    |
+| `GET /api/conversations` | Returns HTTP 501                                                                    |
+| `GET /api/documents`     | Returns HTTP 501                                                                    |
+| `POST /api/query`        | Accepts a `RAGRequest`, returns a `RAGResponse`; HTTP 503 when no RAG is configured |
 
 The HTTP 501 routes reserve clear API boundaries without inventing business behavior. Domain
 models, repositories, identity rules, and background tasks remain intentionally undefined.
 
 Configuration is loaded from environment variables through
 [`backend/config.py`](backend/config.py). Supported variables are `APP_NAME`, `APP_ENV`,
-`DEBUG`, `DATABASE_URL`, `LOG_LEVEL`, and `CORS_ORIGINS`. The example file contains local-only
-values and no production credentials.
+`DEBUG`, `DATABASE_URL`, `LOG_LEVEL`, `RAG_IMPLEMENTATION`, and `CORS_ORIGINS`.
 
 Set `CORS_ORIGINS` to a JSON array of allowed browser origins, for example
 `CORS_ORIGINS=["https://app.example.org"]`. The default is an empty list. Only
 `APP_ENV=local` permits a wildcard origin (`"*"`).
+
+`RAG_IMPLEMENTATION` names a zero-argument factory as `package.module:factory`. The factory
+returns an object implementing `shared.contracts.rag.RAGInterface` with an asynchronous `query`
+method and reads its own configuration and secrets. During application startup (lifespan), the
+backend imports and calls the factory, passes the result directly to a `RAGClient`, and stores
+it on `app.state.rag_client`. The query route receives it through the `get_rag_client`
+dependency. In `RAGRequest` only `query` is required, and in `RAGResponse` only `answer`; the
+other contract fields are optional.
+
+- In `development`, `staging`, and `production`, `RAG_IMPLEMENTATION` is required. Startup
+  fails with `RAGConfigurationError` when it is missing, empty, malformed, cannot be imported,
+  or does not return a compatible object.
+- `APP_ENV` defaults to `local`, so deployed environments must set it explicitly. Otherwise
+  they start without RAG instead of failing at startup.
+- In `local` and `test`, `RAG_IMPLEMENTATION` may be left unset, empty, or whitespace. The
+  application then starts without RAG and `POST /api/query` returns HTTP 503.
+- For tests and local development, `create_app(settings, rag=fake_rag)` injects a fake
+  implementation directly. Injection is rejected outside `local` and `test`.
+
+The shared contract has no shutdown or cleanup hook, so the backend does not close the RAG
+implementation when the application stops.
 
 [`backend/db/session.py`](backend/db/session.py) provides lazy SQLAlchemy engine and session
 factory construction for PostgreSQL. Importing the FastAPI app does not connect to the
@@ -94,8 +117,13 @@ database. No domain schema or migrations exist yet.
 
 The `ai/` directory contains a standalone PDF ingestion and retrieval-augmented
 generation (RAG) command-line pipeline. It uses Neon Postgres for stored chunks,
-embeddings, and full-text retrieval. It runs separately from the FastAPI backend:
-`POST /api/query` is still a placeholder and does not call this pipeline.
+embeddings, and full-text retrieval.
+
+The FastAPI backend exposes `POST /api/query` through its RAG integration boundary.
+At startup, the backend loads the implementation configured by
+`RAG_IMPLEMENTATION` and passes it directly to `RAGClient`. The standalone AI
+pipeline is not automatically loaded by the backend; connecting it requires a
+compatible factory and coordinated deployment configuration.
 
 ### Components
 
@@ -176,13 +204,13 @@ neon env pull
 Set `NEON_STORAGE_BUCKET` to the provisioned bucket name alongside these variables
 in the process environment or the repository-root `.env.local` used by the AI CLI:
 
-| Variable | Purpose |
-| --- | --- |
-| `AWS_ENDPOINT_URL_S3` | Neon Object Storage endpoint for the linked branch |
-| `AWS_REGION` | Neon storage region |
-| `AWS_ACCESS_KEY_ID` | Neon branch-scoped storage credential ID |
-| `AWS_SECRET_ACCESS_KEY` | Neon branch-scoped storage secret |
-| `NEON_STORAGE_BUCKET` | Bucket containing source PDFs |
+| Variable                | Purpose                                            |
+| ----------------------- | -------------------------------------------------- |
+| `AWS_ENDPOINT_URL_S3`   | Neon Object Storage endpoint for the linked branch |
+| `AWS_REGION`            | Neon storage region                                |
+| `AWS_ACCESS_KEY_ID`     | Neon branch-scoped storage credential ID           |
+| `AWS_SECRET_ACCESS_KEY` | Neon branch-scoped storage secret                  |
+| `NEON_STORAGE_BUCKET`   | Bucket containing source PDFs                      |
 
 The endpoint must be the HTTPS Neon Object Storage endpoint. The ingestion client
 rejects other S3 providers. For credentials and endpoint setup, see [Neon Object
@@ -320,17 +348,17 @@ previews with their file and page, and answer to the console together once the a
 ready, followed by a line such as `[outcome: safety_rejected | decided by: safety review]`
 that names the step which decided the result.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:4317` | Collector OTLP endpoint; use `http://otel-collector:4317` when the RAG process runs in the Compose network |
-| `OTEL_SERVICE_NAME` | `cardio-rag` | Telemetry service name |
-| `APP_VERSION` | `unknown` | Service version resource attribute |
-| `APP_ENVIRONMENT` / `APP_ENV` | `dev` | Deployment environment resource attribute |
-| `OTEL_METRIC_EXPORT_INTERVAL_MS` | `5000` | Metric export interval in milliseconds |
-| `CARDIO_RAG_TELEMETRY_DISABLED` | unset | Set to `true`, `1`, or `yes` to disable telemetry exports |
-| `RAG_MODEL_NAME` | `gpt-6-astra` | Main RAG model |
-| `SAFETY_REVIEW_MODEL` | `gpt-4o-mini` | Safety reviewer model |
-| `RAG_MAX_HISTORY_MESSAGES` | `20` | Most recent chat messages sent to the models |
+| Variable                         | Default                 | Purpose                                                                                                    |
+| -------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`    | `http://127.0.0.1:4317` | Collector OTLP endpoint; use `http://otel-collector:4317` when the RAG process runs in the Compose network |
+| `OTEL_SERVICE_NAME`              | `cardio-rag`            | Telemetry service name                                                                                     |
+| `APP_VERSION`                    | `unknown`               | Service version resource attribute                                                                         |
+| `APP_ENVIRONMENT` / `APP_ENV`    | `dev`                   | Deployment environment resource attribute                                                                  |
+| `OTEL_METRIC_EXPORT_INTERVAL_MS` | `5000`                  | Metric export interval in milliseconds                                                                     |
+| `CARDIO_RAG_TELEMETRY_DISABLED`  | unset                   | Set to `true`, `1`, or `yes` to disable telemetry exports                                                  |
+| `RAG_MODEL_NAME`                 | `gpt-6-astra`           | Main RAG model                                                                                             |
+| `SAFETY_REVIEW_MODEL`            | `gpt-4o-mini`           | Safety reviewer model                                                                                      |
+| `RAG_MAX_HISTORY_MESSAGES`       | `20`                    | Most recent chat messages sent to the models                                                               |
 
 The telemetry stack is part of the root `docker-compose.yml`. Its configuration and
 the provisioned **Cardio RAG Pipeline** dashboard are under `config/`. See Grafana at
@@ -360,13 +388,15 @@ detectors, policies, and audit behavior require separate security design and rev
 
 ## Shared Contracts
 
-`shared/contracts/rag.py` defines small Pydantic models for `RAGRequest`, `RAGResponse`,
-`RAGSource`, and optional critic metadata, plus the asynchronous `RAGInterface` protocol.
-These are data and interface definitions only; they contain no business or RAG logic.
+[`shared/contracts/rag.py`](shared/contracts/rag.py) defines small Pydantic models for
+`RAGRequest`, `RAGResponse`, `RAGSource`, and optional critic metadata, plus the
+asynchronous `RAGInterface` protocol. These are data and interface definitions only;
+they contain no business or RAG logic.
 
-The shared contract is the coordination boundary between backend, SafeRAG, and the AI team.
-Contract changes can break several owned areas and therefore require explicit coordination and
-review from both backend and AI codeowners.
+The shared contract is the integration boundary between the backend and AI teams.
+SafeRAG independently implements the same protocol but is not part of the backend's
+current RAG integration path. Contract changes can affect multiple owned areas and
+therefore require explicit coordination and review from both backend and AI codeowners.
 
 ## Running Locally
 
@@ -504,11 +534,12 @@ The repository currently contains:
 
 ## Current Limitations
 
-- Authentication, authorization, users, conversations, documents, and query behavior are not
-  implemented.
+- Authentication, authorization, users, conversations, and documents are not implemented.
 - No database domain models, migrations, or repositories have been designed.
 - SafeRAG guards are pass-through wiring placeholders and provide no real security detection.
-- The standalone AI pipeline is not yet connected to the backend query route.
-- The backend query route has not yet been connected to a runtime-supplied SafeRAG instance.
+- The standalone AI pipeline is not automatically loaded by the backend. A compatible
+  factory and coordinated deployment configuration are still required to connect it.
+- The backend query route uses the implementation configured by `RAG_IMPLEMENTATION`, but no
+  contract-compatible production RAG implementation exists yet.
 - Backend `backend/observability/` remains an integration point; the standalone AI pipeline has its own telemetry setup.
 - CODEOWNERS entries contain placeholders that must be replaced with real GitHub users or teams.
