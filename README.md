@@ -30,8 +30,10 @@ shared RAG interface
 AI implementation supplied at runtime
 ```
 
-The backend does not implement retrieval or generation. Its `RAGClient` accepts a
-protocol-compatible secured RAG object, which should be a `SafeRAG` instance in production.
+The backend does not implement retrieval or generation. At startup it loads the RAG
+implementation named by `RAG_IMPLEMENTATION` and passes it directly to its `RAGClient` (see
+[Backend](#backend)).
+
 SafeRAG inspects a request, calls the provided RAG implementation, and inspects the response.
 It does not import from `ai/` or depend on AI implementation details.
 
@@ -72,15 +74,36 @@ FastAPI application and registers these routes:
 | `GET /api/users` | Returns HTTP 501 |
 | `GET /api/conversations` | Returns HTTP 501 |
 | `GET /api/documents` | Returns HTTP 501 |
-| `POST /api/query` | Returns HTTP 501 |
+| `POST /api/query` | Accepts a `RAGRequest`, returns a `RAGResponse`; HTTP 503 when no RAG is configured |
 
 The HTTP 501 routes reserve clear API boundaries without inventing business behavior. Domain
 models, repositories, identity rules, and background tasks remain intentionally undefined.
 
 Configuration is loaded from environment variables through
 [`backend/config.py`](backend/config.py). Supported variables are `APP_NAME`, `APP_ENV`,
-`DEBUG`, `DATABASE_URL`, and `LOG_LEVEL`. The example file contains local-only values and no
-production credentials.
+`DEBUG`, `DATABASE_URL`, `LOG_LEVEL`, and `RAG_IMPLEMENTATION`. The example file contains
+local-only values and no production credentials.
+
+`RAG_IMPLEMENTATION` names a zero-argument factory as `package.module:factory`. The factory
+returns an object implementing `shared.contracts.rag.RAGInterface` with an asynchronous `query`
+method and reads its own configuration and secrets. During application startup (lifespan), the
+backend imports and calls the factory, passes the result directly to a `RAGClient`, and stores
+it on `app.state.rag_client`. The query route receives it through the `get_rag_client`
+dependency. In `RAGRequest` only `query` is required, and in `RAGResponse` only `answer`; the
+other contract fields are optional.
+
+- In `development`, `staging`, and `production`, `RAG_IMPLEMENTATION` is required. Startup
+  fails with `RAGConfigurationError` when it is missing, empty, malformed, cannot be imported,
+  or does not return a compatible object.
+- `APP_ENV` defaults to `local`, so deployed environments must set it explicitly. Otherwise
+  they start without RAG instead of failing at startup.
+- In `local` and `test`, `RAG_IMPLEMENTATION` may be left unset, empty, or whitespace. The
+  application then starts without RAG and `POST /api/query` returns HTTP 503.
+- For tests and local development, `create_app(settings, rag=fake_rag)` injects a fake
+  implementation directly. Injection is rejected outside `local` and `test`.
+
+The shared contract has no shutdown or cleanup hook, so the backend does not close the RAG
+implementation when the application stops.
 
 [`backend/db/session.py`](backend/db/session.py) provides lazy SQLAlchemy engine and session
 factory construction for PostgreSQL. Importing the FastAPI app does not connect to the
@@ -500,11 +523,11 @@ The repository currently contains:
 
 ## Current Limitations
 
-- Authentication, authorization, users, conversations, documents, and query behavior are not
-  implemented.
+- Authentication, authorization, users, conversations, and documents are not implemented.
 - No database domain models, migrations, or repositories have been designed.
 - SafeRAG guards are pass-through wiring placeholders and provide no real security detection.
 - The standalone AI pipeline is not yet connected to the backend query route.
-- The backend query route has not yet been connected to a runtime-supplied SafeRAG instance.
+- The backend query route uses the implementation configured by `RAG_IMPLEMENTATION`, but no
+  contract-compatible production RAG implementation exists yet.
 - Backend `backend/observability/` remains an integration point; the standalone AI pipeline has its own telemetry setup.
 - CODEOWNERS entries contain placeholders that must be replaced with real GitHub users or teams.

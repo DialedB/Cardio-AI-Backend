@@ -20,6 +20,9 @@ class Settings(BaseSettings):
         validation_alias="DATABASE_URL",
     )
     log_level: str = Field(default="INFO", validation_alias="LOG_LEVEL")
+    rag_implementation: str | None = Field(
+        default=None, validation_alias="RAG_IMPLEMENTATION"
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
